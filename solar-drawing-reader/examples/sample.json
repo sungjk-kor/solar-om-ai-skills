@@ -1,0 +1,98 @@
+{
+  "meta": {
+    "source_files": [
+      "가상발전소_단선도.pdf"
+    ],
+    "drawing_types": [
+      "단선도",
+      "접속반 결선도"
+    ],
+    "as_built": true,
+    "revision": "1",
+    "drawing_date": "2030-01-15",
+    "confidence": "high",
+    "notes": "연습용으로 지어낸 자료"
+  },
+  "capacity": {
+    "dc_kwp": 216,
+    "ac_kw": 200
+  },
+  "panels": {
+    "total_count": 432,
+    "manufacturer": "가상모듈",
+    "model": "V-500",
+    "power_w": 500,
+    "voc_v": 45,
+    "vmp_v": 38,
+    "isc_a": 13.9,
+    "imp_a": 13.16
+  },
+  "inverters": [
+    {
+      "id": "INV-1",
+      "manufacturer": "가상인버터",
+      "model": "C-100",
+      "rated_kw": 100,
+      "max_input_v": 1000,
+      "mppt_min_v": 500,
+      "mppt_max_v": 850,
+      "max_input_a": 200,
+      "combiners": [
+        "CB-01",
+        "CB-02"
+      ]
+    },
+    {
+      "id": "INV-2",
+      "manufacturer": "가상인버터",
+      "model": "C-100",
+      "rated_kw": 100,
+      "max_input_v": 1000,
+      "mppt_min_v": 500,
+      "mppt_max_v": 850,
+      "max_input_a": 200,
+      "combiners": [
+        "CB-03",
+        "CB-04"
+      ]
+    }
+  ],
+  "combiners": [
+    {
+      "id": "CB-01",
+      "inverter": "INV-1",
+      "input_count": 8,
+      "string_count": 6,
+      "panels_per_string": 18
+    },
+    {
+      "id": "CB-02",
+      "inverter": "INV-1",
+      "input_count": 8,
+      "string_count": 6,
+      "panels_per_string": 18
+    },
+    {
+      "id": "CB-03",
+      "inverter": "INV-2",
+      "input_count": 8,
+      "string_count": 6,
+      "panels_per_string": 18
+    },
+    {
+      "id": "CB-04",
+      "inverter": "INV-2",
+      "input_count": 8,
+      "string_count": 6,
+      "panels_per_string": 18
+    }
+  ],
+  "system": {
+    "system_voltage_v": 1000,
+    "grid_voltage_v": 380
+  },
+  "sources": {
+    "panels": "가상발전소_단선도.pdf, 1쪽",
+    "combiners": "가상발전소_단선도.pdf, 2쪽"
+  }
+}

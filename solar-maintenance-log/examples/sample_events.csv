@@ -1,0 +1,5 @@
+﻿event_id,record_date,work_date,date_basis,block,inverter,combiner,string,event_type,cause,quantity,status,description,raw_text,source_page,confidence
+E001,2024-03-05,2024-03-04,실제,,INV-1,CB-02,4,모듈 교체,핫스팟,2,완료,모듈 2장 교체. 점검일지는 3월 5일자,CB-02 4번 스트링 모듈 Hot Spot 확인. 3월 4일 모듈 2장 교체 완료.,2;4,high
+E002,2024-03-04,,기록일,,INV-2,,,경보,계통,,완료,계통 저전압 경보 1회 후 자동 복귀,INV-2 계통 저전압 경보 1회. 자동 복귀.,1,high
+E003,2024-03-27,,기록일,,INV-1,,,인버터 수리,미상,,예정,"냉각팬 소음, 제조사 A/S 예정","INV-1 냉각팬 소음 발생, 제조사 A/S 예정.",4,high
+E004,2024-03-27,,기록일,,INV-2,CB-03,,모듈 교체,미상,,확인 필요,"교체 날짜, 스트링, 수량이 적혀 있지 않음",CB-03 모듈 교체.,4,low
