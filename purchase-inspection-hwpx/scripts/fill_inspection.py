@@ -100,7 +100,7 @@ def load_photo(path):
             raise SystemExit("HEIC 사진을 읽으려면 pillow-heif가 필요합니다: pip install pillow-heif")
         pillow_heif.register_heif_opener()
     im = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
-    im.thumbnail((1200, 1200))
+    im.thumbnail((1600, 1600))
     buf = io.BytesIO()
     im.save(buf, "JPEG", quality=88)      # 촬영 위치 같은 사진 속 정보는 저장하지 않는다
     return buf.getvalue(), im.size
@@ -114,16 +114,37 @@ def photo_slots(root):
     return sorted((x for x in cells(tbl) if addr(x)[0] == r), key=lambda x: addr(x)[1])
 
 
-def put_photo(tc, ref, size, n):
+def share_slots(names, slots):
+    """사진 칸보다 사진이 많으면 앞 칸부터 고르게 나눠 한 칸에 여러 장을 나란히 넣는다."""
+    q, r = divmod(len(names), len(slots))
+    if q == 0:
+        return [names[i:i + 1] for i in range(len(slots))]
+    out, i = [], 0
+    for k in range(len(slots)):
+        m = q + (k < r)
+        out.append(names[i:i + m])
+        i += m
+    return out
+
+
+def put_photos(tc, photos, n):
+    """한 칸에 사진을 높이를 맞춰 나란히 넣는다. photos = [(그림 id, (가로, 세로)), ...]"""
     set_cell(tc, "")
     sz, mg = tc.find(P + "cellSz"), tc.find(P + "cellMargin")
-    W = int(sz.get("width")) - int(mg.get("left")) - int(mg.get("right")) - 200
+    gap = 600
+    W = int(sz.get("width")) - int(mg.get("left")) - int(mg.get("right")) - 200 - gap * (len(photos) - 1)
     H = int(sz.get("height")) - int(mg.get("top")) - int(mg.get("bottom")) - 800
-    k = min(W / size[0], H / size[1])     # 가로세로 비율을 지킨다
-    w, h = int(size[0] * k), int(size[1] * k)
+    h = min(H, W / sum(a / b for _, (a, b) in photos))     # 가로세로 비율을 지킨다
     run = tc.find(P + "subList").find(P + "p").find(P + "run")
-    run.insert(0, etree.fromstring(PIC.format(id=1500000000 + n, inst=430000000 + n, z=20 + n, w=w, h=h, cx=w // 2,
-                                             cy=h // 2, ref=ref, dw=size[0] * 75, dh=size[1] * 75)))
+    for ch in list(run):
+        run.remove(ch)
+    for k, (ref, size) in enumerate(photos):
+        w, hh = int(h * size[0] / size[1]), int(h)
+        if k:
+            etree.SubElement(run, P + "t").text = " "
+        run.append(etree.fromstring(PIC.format(id=1500000000 + n + k, inst=430000000 + n + k, z=20 + n + k, w=w, h=hh,
+                                               cx=w // 2, cy=hh // 2, ref=ref, dw=size[0] * 75, dh=size[1] * 75)))
+    etree.SubElement(run, P + "t")
 
 
 def set_checks(root, row, warn):
@@ -155,16 +176,25 @@ def build(form, row, photos_dir, out, opt):
     man = hpf.find("{%s}manifest" % OPF)
     slots = photo_slots(root)
 
-    # 양식에 있던 그림을 뺀다: 사진 칸의 그림, 그리고 표 밖에 떠 있는 서명
-    in_slot = {id(p) for s in slots for p in s.iter(P + "pic")}
-    keep = set()
+    # 양식에 있던 그림을 뺀다: 사진 칸의 그림과 서명. 제목 쪽에 글자처럼 놓인 그림(로고)은 남긴다
+    slot_pics = [p for s in slots for p in s.iter(P + "pic")]
+    every = list(root.iter())
+    first = find_label(root, FIELDS["구매목적"])[1]
+    top = every.index(first) if first is not None else -1
+    keep, dropped, signs = set(), 0, 0
     for pic in list(root.iter(P + "pic")):
-        if id(pic) in in_slot or not opt.keep_sign:
-            pic.getparent().remove(pic)
-        else:
+        pos = pic.find(P + "pos")
+        logo = every.index(pic) < top and pos is not None and pos.get("treatAsChar") == "1"
+        if pic not in slot_pics and (logo or opt.keep_sign):
             keep.add(pic.find(C + "img").get("binaryItemIDRef"))
-    if opt.keep_sign and keep:
+            signs += not logo
+        else:
+            dropped += pic not in slot_pics
+            pic.getparent().remove(pic)
+    if signs:
         warn.append("양식의 서명 그림을 그대로 둠")
+    if dropped:
+        warn.append(f"양식의 그림 {dropped}개를 뺌(서명으로 봄. 로고였다면 한글에서 다시 넣기)")
     for it in list(man):
         if it.get("href", "").startswith("BinData/") and it.get("id") not in keep:
             data.pop(it.get("href"), None)
@@ -179,6 +209,10 @@ def build(form, row, photos_dir, out, opt):
             if not d:
                 raise SystemExit(f"{k}를 읽을 수 없습니다: {vals[k]}")
             vals[k] = f"{d.year}년 {d.month}월 {d.day}일"
+            tbl, tc = find_label(root, FIELDS[k])
+            old = right_of(tbl, tc) if tc is not None else None
+            if old is not None and re.search(r"일\s*\(.{0,2}\)\s*$", text_of(old)):   # 요일 칸이 있는 양식
+                vals[k] += f"({'월화수목금토일'[d.weekday()]})"
     b, i = parse_date(vals["구매일자"]), parse_date(vals["검수일자"])
     if b and i and i < b:
         warn.append("검수일자가 구매일자보다 빠름")
@@ -191,6 +225,10 @@ def build(form, row, photos_dir, out, opt):
         cell = right_of(tbl, tc) if tc is not None else None
         if cell is None:
             warn.append(f"양식에서 '{label}' 칸을 찾지 못함")
+            continue
+        if not vals[k] and re.fullmatch(r"(\d{4})?년월일(\(\))?", norm(text_of(cell))):
+            vals[k] = text_of(cell)             # 손으로 적을 수 있게 양식의 '년 월 일'을 남긴다
+            warn.append(f"{k} 빈칸")
             continue
         set_cell(cell, vals[k])
         if not vals[k]:
@@ -213,20 +251,25 @@ def build(form, row, photos_dir, out, opt):
 
     names = [row.get(f"사진{n}", "").strip() for n in range(1, 10)]
     names = [n for n in names if n]
-    if len(names) > len(slots):
-        raise SystemExit(f"사진이 {len(names)}장인데 양식의 사진 칸은 {len(slots)}개입니다: {row.get('구매물품')}")
-    for n, tc in enumerate(slots, 1):
-        if n > len(names):
+    if names and not slots:
+        raise SystemExit("양식에서 '구매 사진' 칸을 찾지 못했습니다.")
+    n = 0
+    for tc, group in zip(slots, share_slots(names, slots) if slots else []):
+        if not group:
             set_cell(tc, "")
             continue
-        path = photos_dir / names[n - 1]
-        if not path.is_file():
-            raise SystemExit(f"사진이 없습니다: {path}")
-        jpg, size = load_photo(path)
-        ref = f"photo{n}"
-        data[f"BinData/{ref}.jpg"] = jpg
-        etree.SubElement(man, "{%s}item" % OPF, {"id": ref, "href": f"BinData/{ref}.jpg", "media-type": "image/jpg", "isEmbeded": "1"})
-        put_photo(tc, ref, size, n)
+        photos, first = [], n + 1
+        for name in group:
+            n += 1
+            path = photos_dir / name
+            if not path.is_file():
+                raise SystemExit(f"사진이 없습니다: {path}")
+            jpg, size = load_photo(path)
+            ref = f"photo{n}"
+            data[f"BinData/{ref}.jpg"] = jpg
+            etree.SubElement(man, "{%s}item" % OPF, {"id": ref, "href": f"BinData/{ref}.jpg", "media-type": "image/jpg", "isEmbeded": "1"})
+            photos.append((ref, size))
+        put_photos(tc, photos, first)
     if not names:
         warn.append("사진 없음")
 
