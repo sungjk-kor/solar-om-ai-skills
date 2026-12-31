@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""한글 슬라이드(.pptx) 줄바꿈 · 괄호 · 표 정렬 점검기.
+"""한글 슬라이드(.pptx) 줄바꿈 · 괄호 · 표 정렬 · 둘째 행 맞춤 점검기.
 
   python slide_check.py 덱.pptx                      점검만
   python slide_check.py 덱.pptx --fix -o 수정본.pptx  규칙대로 고칠 수 있는 것만 고침
@@ -19,6 +19,7 @@ from PIL import ImageFont
 PAREN = re.compile(r"\([^()\n]*\)")
 UNIT = r"(?:MWh|kWh|GWh|MW|kW|kWp|%p|%|원|만|억|건|개|명|대|일|년|개월|시간|분|회|배|쪽|m|km|kg|℃)"
 PAREN_RATIO, PAREN_MAX, SLACK = 0.8, 0.9, 1.0
+FIRST_COL_GAP = 6      # 첫 열 항목의 글자 수 차이가 이보다 크면 왼쪽 정렬
 EMU = 12700
 
 
@@ -251,6 +252,33 @@ def check_para(P, width, fonts, fix):
     return found
 
 
+# ---------- 둘째 행 맞춤 ----------
+MARK = re.compile(r"\s*(?:[①-⑳㉠-㉻㈀-㈜]|[※*\-–•·]|\(\d{1,2}\)|\d{1,2}[.)]|[가나다라마바사아자차카타파하][.)]|"
+                  r"\d순위|주\s*\d*\s*\)|(?:출처|자료|근거)\s?:)\s+(?=\S)")
+
+
+def check_hang(P, width, fonts, fix):
+    """원문자나 기호로 시작해 다음 행으로 이어지는 문단은 둘째 행을 글자 시작 위치에 맞춘다(내어쓰기)."""
+    m = MARK.match(P.text)
+    if not m or P.p.alignment in (PP_ALIGN.CENTER, PP_ALIGN.RIGHT):
+        return []
+    ppr = P.p._p.find(qn("a:pPr"))
+    if ppr is not None and (int(ppr.get("indent", 0)) < 0 or any(
+            ppr.find(qn(t)) is not None for t in ("a:buChar", "a:buAutoNum", "a:buBlip"))):
+        return []                        # 이미 내어쓰기했거나 자동 글머리표
+    lines = wrap(P.chars, width, fonts)
+    if len(lines) < 2:
+        return []
+    head = P.text[:m.end()].strip()
+    if any(MARK.match(P.text[a:b]) for a, b, _ in lines[1:]):
+        return [("둘째행맞춤", f"'{head}' 문단에 항목이 여럿 → 줄바꿈이 아니라 문단으로 나눠야 맞출 수 있음", False)]
+    if fix:
+        ppr = P.p._p.get_or_add_pPr()
+        w = int(sum(fonts.width(c[0], c[1], c[2], c[3]) for c in P.chars[:m.end()]) * EMU)
+        ppr.set("marL", str(int(ppr.get("marL", 0)) + w)); ppr.set("indent", str(-w))
+    return [("둘째행맞춤", f"'{head}'로 시작한 줄의 둘째 행 → 글자 시작 위치에 맞춤", fix)]
+
+
 # ---------- 표 ----------
 NUM = re.compile(r"[+\-−△▲▽▼]?[\d,]+(?:\.\d+)?(?:\s*" + UNIT + r")?")
 
@@ -272,11 +300,11 @@ def check_table(tbl, fix):
     found, rows = [], list(tbl.rows)
     head = 1 if tbl.first_row else 0
     want = {"num": PP_ALIGN.RIGHT, "date": PP_ALIGN.CENTER, "dash": PP_ALIGN.CENTER}
-    name = {PP_ALIGN.RIGHT: "오른쪽", PP_ALIGN.CENTER: "가운데"}
+    name = {PP_ALIGN.RIGHT: "오른쪽", PP_ALIGN.CENTER: "가운데", PP_ALIGN.LEFT: "왼쪽"}
 
     def align(cell, a, label):
         ps = [p for p in cell.text_frame.paragraphs if p.text.strip()]
-        if any(p.alignment != a for p in ps):
+        if any((p.alignment or PP_ALIGN.LEFT) != a for p in ps):
             if fix:
                 for p in ps:
                     p.alignment = a
@@ -300,6 +328,14 @@ def check_table(tbl, fix):
         kinds = {r: kind(x.text) for r, x in body}
         title = tbl.cell(0, c).text.strip() if head else f"{c + 1}열"
         rank = title in ("순위", "번호", "#", "No", "No.", "연도")
+        if c == 0 and not rank and not all(k in ("date", "dash") for k in kinds.values()):
+            # 첫 열은 가운데. 글자 수가 많이 다르거나 원문자로 시작하면 열 전체를 왼쪽으로
+            labs = [max(x.text.replace("\v", "\n").split("\n"), key=len).strip() for _, x in body if x.text.strip()]
+            left = labs and (max(map(len, labs)) - min(map(len, labs)) > FIRST_COL_GAP
+                             or any(re.match(r"[①-⑳]", t) or MARK.match(t + " .") for t in labs))
+            for r, x in body:
+                align(x, PP_ALIGN.LEFT if left else PP_ALIGN.CENTER, "첫 열")
+            continue
         for r, x in body:
             k = kinds[r]
             if k == "text" or (c == 0 and not rank and k != "date"):
@@ -388,7 +424,7 @@ def run(path, fix=False, out=None, font=None):
                         w = (sum(t.columns[c + k].width for k in range(span))
                              - cell.margin_left - cell.margin_right) / EMU
                         for p in cell.text_frame.paragraphs:
-                            for rule, msg, ok in check_para(Para(p, 18), w, fonts, fix):
+                            for rule, msg, ok in check_para(Para(p, 18), w, fonts, fix) + check_hang(Para(p, 18), w, fonts, fix):
                                 res.append(dict(slide=n, shape=f"{s.name} {r + 1}행 {c + 1}열", rule=rule, msg=msg, fixed=ok))
             else:
                 base = inherited(s)
@@ -397,7 +433,7 @@ def run(path, fix=False, out=None, font=None):
                 for p in s.text_frame.paragraphs:
                     if p.text.strip() and base is None and not p.font.size and any(not r.font.size for r in p.runs):
                         guess += 1
-                    for rule, msg, ok in check_para(Para(p, base or 18), width, fonts, fix):
+                    for rule, msg, ok in check_para(Para(p, base or 18), width, fonts, fix) + check_hang(Para(p, base or 18), width, fonts, fix):
                         res.append(dict(slide=n, shape=s.name, rule=rule, msg=msg, fixed=ok))
     if fix:
         prs.save(out)
