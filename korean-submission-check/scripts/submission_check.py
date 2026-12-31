@@ -9,6 +9,7 @@
 import argparse, io, re, sys
 from collections import Counter
 import docx
+import hang_indent
 from docx.oxml.ns import qn
 from docx.table import Table
 
@@ -119,6 +120,15 @@ def check_tables(d, add):
             g = [[c.text for c in r.cells] for r in Table(t, d).rows]
         except Exception:
             continue
+        first = [r.find(qn("w:tc")) for r in rows[1:]]
+        labs = ["".join(x.text or "" for x in c.iter(qn("w:t"))).strip() for c in first if c is not None]
+        jcs = {(j.get(qn("w:val")) if j is not None else "left") for c in first if c is not None
+               for j in [c.find(f"{qn('w:p')}/{qn('w:pPr')}/{qn('w:jc')}")]}
+        if len(jcs) > 1:
+            add("표 첫 열 정렬", f"표 {i}: 정렬이 섞임", "")
+        elif len(labs) > 1 and jcs == {"left"} and max(map(len, labs)) - min(map(len, labs)) <= 6 \
+                and not any(hang_indent.MARK.match(x + " .") or re.match(r"[①-⑳]", x) for x in labs):
+            add("표 첫 열 정렬", f"표 {i}: 글자 수가 비슷하면 가운데가 보기 좋음", " / ".join(labs[:3]))
         if g and all(len(r) == len(g[0]) for r in g):
             for r in g[1:]:
                 row = list(zip(g[0], r))
@@ -170,6 +180,9 @@ def check_format(d, add):
         k = (s.width / s.height) / (w / h)
         if abs(k - 1) > 0.03:
             add("그림 비율", f"원본보다 가로가 {k:.2f}배", s._inline.docPr.get("descr") or "")
+    k = hang_indent.work(d, apply=False)
+    if k:
+        add("둘째 행 맞춤", f"원문자나 기호로 시작하는 {k}줄. hang_indent.py 로 맞출 수 있음", "")
     codes = set()
     for s in d.sections:
         for f in (s.footer, s.header):
